@@ -15,6 +15,7 @@
       --muted: #64746f;
       --border: #dce5e1;
       --star: #f59e0b;
+      --messenger: #0084ff;
     }
     * { box-sizing: border-box; }
     body {
@@ -206,6 +207,7 @@
     .btn-primary { background: var(--primary); color: #ffffff; }
     .btn-maps { background: #e8f5f0; color: var(--primary); }
     .btn-whatsapp { background: #25D366; color: #062e16; }
+    .btn-messenger { background: var(--messenger); color: #ffffff; }
     .btn-save-trip {
       background: rgba(255, 255, 255, 0.14);
       color: #ffffff;
@@ -267,6 +269,7 @@
       border-top: 1px solid #e6edea;
     }
     .client-price { font-weight: 800; color: var(--primary); font-size: 15px; }
+    .client-actions { display: flex; gap: 6px; }
     .mini-btn {
       padding: 5px 10px;
       border-radius: 8px;
@@ -277,6 +280,7 @@
       text-decoration: none;
     }
     .mini-wa { background: #dcfce7; color: #166534; }
+    .mini-ms { background: #dbeafe; color: #1d4ed8; }
     .mini-del { background: #fee2e2; color: #991b1b; }
     .empty-state { text-align: center; color: var(--muted); font-size: 14px; padding: 20px 10px; }
   </style>
@@ -359,6 +363,7 @@
       <div class="ticket-row ticket-profit"><span>Tu ganancia neta (120%)</span><strong id="montoGanancia">$ 0</strong></div>
       <div class="total-box"><span>Total Cliente</span><strong id="total">$ 0</strong></div>
       <button type="button" class="btn btn-whatsapp" id="btnWhatsapp">📲 Enviar presupuesto por WhatsApp</button>
+      <button type="button" class="btn btn-messenger" id="btnMessenger">💬 Enviar presupuesto por Messenger</button>
       <button type="button" class="btn btn-save-trip" id="btnPasarACliente">💾 Registrar este viaje en Clientes</button>
     </section>
   </div>
@@ -461,9 +466,14 @@
   const ganancia = document.getElementById("ganancia");
   let totalActual = 0;
   let estrellasSeleccionadas = 5;
+  let clientes = [];
 
   function moneda(valor) {
     return "$ " + Math.round(valor).toLocaleString("es-AR");
+  }
+
+  function normalizar(str) {
+    return str.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   }
 
   function cambiarPestana(nombreTab) {
@@ -481,6 +491,26 @@
     });
   });
 
+  function cargarGuardados() {
+    try {
+      const costosGuardados = JSON.parse(localStorage.getItem("viajesFernaCostos") || "null");
+      if (costosGuardados) {
+        idsGuardados.forEach(function(id) {
+          if (costosGuardados[id] !== undefined) {
+            document.getElementById(id).value = costosGuardados[id];
+          }
+        });
+        if (typeof costosGuardados.ganancia === "boolean") {
+          ganancia.checked = costosGuardados.ganancia;
+        }
+      }
+      const clientesGuardados = JSON.parse(localStorage.getItem("viajesFernaClientes") || "[]");
+      if (Array.isArray(clientesGuardados)) {
+        clientes = clientesGuardados;
+      }
+    } catch (e) {}
+  }
+
   function guardar() {
     const datos = {};
     idsGuardados.forEach(function(id) {
@@ -489,8 +519,94 @@
     datos.ganancia = ganancia.checked;
     try {
       localStorage.setItem("viajesFernaCostos", JSON.stringify(datos));
+      localStorage.setItem("viajesFernaClientes", JSON.stringify(clientes));
     } catch (e) {}
   }
+
+  function calcularDistanciaKm(a, b) {
+    const R = 6371;
+    const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+    const dLon = ((b.lon - a.lon) * Math.PI) / 180;
+    const lat1 = (a.lat * Math.PI) / 180;
+    const lat2 = (b.lat * Math.PI) / 180;
+    const h =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const lineal = 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+    return Math.round(lineal * 1.25);
+  }
+
+  function actualizarRutaSiCorresponde() {
+    const estado = document.getElementById("estadoRuta");
+    if (lugares.origen && lugares.destino) {
+      const kmEstimados = calcularDistanciaKm(lugares.origen, lugares.destino);
+      document.getElementById("distancia").value = kmEstimados;
+      estado.textContent = "Distancia estimada por ruta: " + kmEstimados + " km (ajustable)";
+    } else {
+      estado.textContent = "Elegí origen y destino de la lista o cargá los km a mano";
+    }
+  }
+
+  function mostrarSugerencias(campo) {
+    const input = document.getElementById(campo);
+    const caja = document.getElementById(campo === "origen" ? "sugerenciasOrigen" : "sugerenciasDestino");
+    const texto = normalizar(input.value.trim());
+
+    lugares[campo] = null;
+
+    if (texto.length < 2) {
+      caja.style.display = "none";
+      caja.innerHTML = "";
+      actualizarRutaSiCorresponde();
+      actualizar();
+      return;
+    }
+
+    const coincidencias = CIUDADES_BASE.filter(function(c) {
+      return normalizar(c.nombre).indexOf(texto) !== -1;
+    });
+
+    if (!coincidencias.length) {
+      caja.style.display = "none";
+      caja.innerHTML = "";
+      actualizarRutaSiCorresponde();
+      actualizar();
+      return;
+    }
+
+    caja.innerHTML = "";
+    coincidencias.forEach(function(ciudad) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.textContent = ciudad.nombre;
+      item.addEventListener("click", function() {
+        input.value = ciudad.nombre;
+        lugares[campo] = ciudad;
+        caja.style.display = "none";
+        actualizarRutaSiCorresponde();
+        actualizar();
+      });
+      caja.appendChild(item);
+    });
+    caja.style.display = "block";
+    actualizarRutaSiCorresponde();
+    actualizar();
+  }
+
+  document.getElementById("origen").addEventListener("input", function() {
+    mostrarSugerencias("origen");
+  });
+  document.getElementById("destino").addEventListener("input", function() {
+    mostrarSugerencias("destino");
+  });
+
+  document.addEventListener("click", function(e) {
+    if (!e.target.closest(".autocomplete")) {
+      document.querySelectorAll(".suggestions").forEach(function(s) {
+        s.style.display = "none";
+      });
+    }
+  });
 
   function actualizar() {
     guardar();
@@ -529,120 +645,58 @@
     document.getElementById("total").textContent = moneda(total);
   }
 
-  function normalizar(str) {
-    return str.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  }
+  ["distancia", "consumo", "precio", "peajeIda", "peajeVuelta", "horasEspera", "ganancia"].forEach(function(id) {
+    document.getElementById(id).addEventListener("input", actualizar);
+    document.getElementById(id).addEventListener("change", actualizar);
+  });
 
-  function mostrarSugerencias(campo) {
-    const input = document.getElementById(campo);
-    const caja = document.getElementById(campo === "origen" ? "sugerenciasOrigen" : "sugerenciasDestino");
-    const texto = normalizar(input.value.trim());
+  function armarMensajePresupuesto() {
+    const origen = document.getElementById("origen").value.trim() || "A confirmar";
+    const destino = document.getElementById("destino").value.trim() || "A confirmar";
+    const kmIda = parseFloat(document.getElementById("distancia").value) || 0;
+    const horas = parseFloat(document.getElementById("horasEspera").value) || 0;
 
-    lugares[campo] = null;
-
-    if (texto.length < 2) {
-      caja.style.display = "none";
-      caja.innerHTML ="";
-      return;
+    let lineas = [
+      "Hola! Te paso el presupuesto del viaje:",
+      "Origen: " + origen,
+      "Destino: " + destino,
+      "Distancia ida: " + kmIda + " km"
+    ];
+    if (horas > 0) {
+      lineas.push("Espera estimada: " + horas + " h");
     }
-
-    const coincidencias = CIUDADES_BASE.filter(function(c) {
-      return normalizar(c.nombre).indexOf(texto) !== -1;
-    });
-
-    caja.innerHTML = "";
-
-    if (coincidencias.length > 0) {
-      coincidencias.forEach(function(item) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.textContent = item.nombre;
-        btn.addEventListener("click", function() {
-          input.value = item.nombre;
-          lugares[campo] = item;
-          caja.style.display = "none";
-          actualizar();
-          if (lugares.origen && lugares.destino) calcularRuta();
-        });
-        caja.appendChild(btn);
-      });
-      caja.style.display = "block";
-    } else {
-      buscarOnline(texto, campo, caja, input);
-    }
-  }
-
-  function buscarOnline(texto, campo, caja, input) {
-    caja.innerHTML = "<button type='button'>Buscando en mapa...</button>";
-    caja.style.display = "block";
-
-    fetch("https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(texto) + "&count=5&language=es&format=json")
-      .then(function(r) { return r.json(); })
-      .then(function(data) {
-        caja.innerHTML = "";
-        if (!data.results || data.results.length === 0) {
-          caja.innerHTML = "<button type='button'>No encontrado. Ingresá los km abajo.</button>";
-          return;
-        }
-        data.results.forEach(function(res) {
-          const nombre = [res.name, res.admin1, res.country].filter(Boolean).join(", ");
-          const item = { nombre: nombre, lat: res.latitude, lon: res.longitude };
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.textContent = nombre;
-          btn.addEventListener("click", function() {
-            input.value = nombre;
-            lugares[campo] = item;
-            caja.style.display = "none";
-            actualizar();
-            if (lugares.origen && lugares.destino) calcularRuta();
-          });
-          caja.appendChild(btn);
-        });
-      })
-      .catch(function() {
-        caja.innerHTML = "<button type='button'>Sin conexión. Ingresá los km abajo.</button>";
-      });
-  }
-
-  function calcularRuta() {
-    if (!lugares.origen || !lugares.destino) return;
-    const estado = document.getElementById("estadoRuta");
-    estado.textContent = "Calculando ruta...";
-
-    const url = "https://router.project-osrm.org/route/v1/driving/" +
-      lugares.origen.lon + "," + lugares.origen.lat + ";" +
-      lugares.destino.lon + "," + lugares.destino.lat + "?overview=false";
-
-    fetch(url)
-      .then(function(r) { return r.json(); })
-      .then(function(datos) {
-        if (datos.code === "Ok" && datos.routes && datos.routes.length > 0) {
-          document.getElementById("distancia").value = (datos.routes[0].distance / 1000).toFixed(1);
-          estado.textContent = "✓ Distancia calculada automáticamente";
-          actualizar();
-        } else {
-          estado.textContent = "Ingresá los km manualmente";
-        }
-      })
-      .catch(function() {
-        estado.textContent = "Ingresá los km manualmente";
-      });
+    lineas.push("Total: " + moneda(totalActual));
+    return lineas.join("\n");
   }
 
   document.getElementById("btnWhatsapp").addEventListener("click", function() {
-    const origen = document.getElementById("origen").value.trim() || "Origen a confirmar";
-    const destino = document.getElementById("destino").value.trim() || "Destino a confirmar";
-    const horas = parseFloat(document.getElementById("horasEspera").value) || 0;
+    const texto = encodeURIComponent(armarMensajePresupuesto());
+    window.open("https://wa.me/?text=" + texto, "_blank", "noopener");
+  });
 
-    let mensaje = "Hola! Te paso el presupuesto del viaje:\n\n";
-    mensaje += "📍 *Origen:* " + origen + "\n";
-    mensaje += "🏁 *Destino:* " + destino + "\n";
-    if (horas > 0) mensaje += "⏱️ *Espera incluida:* " + horas + " hs\n";
-    mensaje += "💰 *Valor total del viaje:* " + moneda(totalActual) + "\n\n";
-    mensaje += "_Incluye combustible y peajes._";
+  document.getElementById("btnMessenger").addEventListener("click", function() {
+    const mensaje = armarMensajePresupuesto();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(mensaje).then(function() {
+        alert("Presupuesto copiado. Se abrirá Messenger para que elijas el chat y lo pegues.");
+        window.open("https://m.me/", "_blank", "noopener");
+      }).catch(function() {
+        window.open("https://m.me/", "_blank", "noopener");
+      });
+    } else {
+      window.open("https://m.me/", "_blank", "noopener");
+    }
+  });
 
-    window.open("https://wa.me/?text=" + encodeURIComponent(mensaje), "_blank");
+  // Estrellas y agenda de clientes
+  document.querySelectorAll("#selectorEstrellas .star-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      estrellasSeleccionadas = parseInt(btn.getAttribute("data-val"), 10) || 5;
+      document.querySelectorAll("#selectorEstrellas .star-btn").forEach(function(star) {
+        const val = parseInt(star.getAttribute("data-val"), 10);
+        star.classList.toggle("selected", val <= estrellasSeleccionadas);
+      });
+    });
   });
 
   document.getElementById("btnPasarACliente").addEventListener("click", function() {
@@ -651,42 +705,29 @@
     document.getElementById("cliCobrado").value = totalActual > 0 ? totalActual : "";
     document.getElementById("desplegableCliente").open = true;
     cambiarPestana("clientes");
-  });
-
-  function obtenerClientes() {
-    try { return JSON.parse(localStorage.getItem("viajesFernaClientes") || "[]"); } catch (e) { return []; }
-  }
-
-  function guardarClientes(lista) {
-    try { localStorage.setItem("viajesFernaClientes", JSON.stringify(lista)); } catch (e) {}
-    renderizarClientes();
-  }
-
-  document.querySelectorAll("#selectorEstrellas .star-btn").forEach(function(btn) {
-    btn.addEventListener("click", function() {
-      estrellasSeleccionadas = parseInt(btn.getAttribute("data-val"), 10);
-      document.querySelectorAll("#selectorEstrellas .star-btn").forEach(function(b) {
-        b.classList.toggle("selected", parseInt(b.getAttribute("data-val"), 10) <= estrellasSeleccionadas);
-      });
-    });
+    document.getElementById("cliNombre").focus();
   });
 
   document.getElementById("btnGuardarCliente").addEventListener("click", function() {
     const nombre = document.getElementById("cliNombre").value.trim();
-    if (!nombre) { alert("Ingresá el nombre del cliente."); return; }
-    const lista = obtenerClientes();
-    lista.unshift({
+    if (!nombre) {
+      alert("Ingresá el nombre del cliente.");
+      return;
+    }
+    const nuevo = {
       id: Date.now(),
       nombre: nombre,
       telefono: document.getElementById("cliTelefono").value.trim(),
-      origen: document.getElementById("cliOrigen").value.trim() || "No especificado",
-      destino: document.getElementById("cliDestino").value.trim() || "No especificado",
+      origen: document.getElementById("cliOrigen").value.trim(),
+      destino: document.getElementById("cliDestino").value.trim(),
       cobrado: parseFloat(document.getElementById("cliCobrado").value) || 0,
       estrellas: estrellasSeleccionadas,
-      nota: document.getElementById("cliNota").value.trim(),
-      fecha: new Date().toLocaleDateString("es-AR")
-    });
-    guardarClientes(lista);
+      nota: document.getElementById("cliNota").value.trim()
+    };
+    clientes.unshift(nuevo);
+    guardar();
+    renderClientes();
+
     document.getElementById("cliNombre").value = "";
     document.getElementById("cliTelefono").value = "";
     document.getElementById("cliOrigen").value = "";
@@ -696,17 +737,24 @@
     document.getElementById("desplegableCliente").open = false;
   });
 
-  function renderizarClientes() {
-    const lista = obtenerClientes();
-    document.getElementById("contadorClientes").textContent = lista.length;
-    const filtro = document.getElementById("buscarCliente").value.toLowerCase().trim();
-    const filtrados = lista.filter(function(c) {
-      return c.nombre.toLowerCase().indexOf(filtro) !== -1 || c.destino.toLowerCase().indexOf(filtro) !== -1;
+  document.getElementById("buscarCliente").addEventListener("input", renderClientes);
+
+  function renderClientes() {
+    const filtro = normalizar(document.getElementById("buscarCliente").value.trim());
+    const contenedor = document.getElementById("listaClientes");
+    document.getElementById("contadorClientes").textContent = clientes.length;
+
+    const filtrados = clientes.filter(function(c) {
+      if (!filtro) return true;
+      return (
+        normalizar(c.nombre).indexOf(filtro) !== -1 ||
+        normalizar(c.destino || "").indexOf(filtro) !== -1 ||
+        normalizar(c.origen || "").indexOf(filtro) !== -1
+      );
     });
 
-    const contenedor = document.getElementById("listaClientes");
-    if (filtrados.length === 0) {
-      contenedor.innerHTML = '<div class="empty-state">No hay clientes registrados todavía.</div>';
+    if (!filtrados.length) {
+      contenedor.innerHTML = '<div class="empty-state">No hay registros para mostrar.</div>';
       return;
     }
 
@@ -714,63 +762,58 @@
     filtrados.forEach(function(c) {
       const card = document.createElement("div");
       card.className = "client-card";
-      const estrellas = "★".repeat(c.estrellas) + "☆".repeat(5 - c.estrellas);
-      const telLimpio = c.telefono.replace(/\D/g, "");
-      const waLink = telLimpio ? '<a class="mini-btn mini-wa" href="https://wa.me/549' + telLimpio + '" target="_blank">WhatsApp</a>' : '';
+      const starsText = "★".repeat(c.estrellas || 5) + "☆".repeat(5 - (c.estrellas || 5));
+      const telLimpio = (c.telefono || "").replace(/\D/g, "");
+      const waHref = telLimpio ? "https://wa.me/" + telLimpio : "https://wa.me/";
 
       card.innerHTML =
         '<div class="client-header">' +
-          '<div><div class="client-name">' + c.nombre + '</div><small style="color:var(--muted)">' + c.fecha + '</small></div>' +
-          '<div class="client-stars">' + estrellas + '</div>' +
+          '<span class="client-name">' + c.nombre + '</span>' +
+          '<span class="client-stars">' + starsText + '</span>' +
         '</div>' +
-        '<div class="client-route"><strong>De:</strong> ' + c.origen + '<br><strong>A:</strong> ' + c.destino + '</div>' +
+        '<div class="client-route">' + (c.origen || "Origen") + ' → ' + (c.destino || "Destino") + '</div>' +
         (c.nota ? '<div class="client-note">"' + c.nota + '"</div>' : '') +
         '<div class="client-footer">' +
-          '<span class="client-price">' + moneda(c.cobrado) + '</span>' +
-          '<div style="display:flex;gap:8px">' + waLink + '<button type="button" class="mini-btn mini-del">Borrar</button></div>' +
+          '<span class="client-price">' + moneda(c.cobrado || 0) + '</span>' +
+          '<div class="client-actions">' +
+            '<a class="mini-btn mini-wa" target="_blank" rel="noopener" href="' + waHref + '">WA</a>' +
+            '<button type="button" class="mini-btn mini-ms" data-msg-id="' + c.id + '">MS</button>' +
+            '<button type="button" class="mini-btn mini-del" data-del-id="' + c.id + '">Borrar</button>' +
+          '</div>' +
         '</div>';
+      contenedor.appendChild(card);
+    });
 
-      card.querySelector(".mini-del").addEventListener("click", function() {
-        if (confirm("¿Borrar este registro?")) {
-          guardarClientes(obtenerClientes().filter(function(item) { return item.id !== c.id; }));
+    contenedor.querySelectorAll("[data-msg-id]").forEach(function(btn) {
+      btn.addEventListener("click", function() {
+        const id = Number(btn.getAttribute("data-msg-id"));
+        const cli = clientes.find(function(x) { return x.id === id; });
+        if (!cli) return;
+        const texto = "Hola " + cli.nombre + "! Te contacto por tu viaje de " + (cli.origen || "") + " a " + (cli.destino || "") + ".";
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(texto).then(function() {
+            alert("Mensaje copiado. Se abrirá Messenger.");
+            window.open("https://m.me/", "_blank", "noopener");
+          });
+        } else {
+          window.open("https://m.me/", "_blank", "noopener");
         }
       });
-      contenedor.appendChild(card);
+    });
+
+    contenedor.querySelectorAll("[data-del-id]").forEach(function(btn) {
+      btn.addEventListener("click", function() {
+        const id = Number(btn.getAttribute("data-del-id"));
+        clientes = clientes.filter(function(x) { return x.id !== id; });
+        guardar();
+        renderClientes();
+      });
     });
   }
 
-  document.getElementById("buscarCliente").addEventListener("input", renderizarClientes);
-
-  try {
-    const guardados = JSON.parse(localStorage.getItem("viajesFernaCostos") || "{}");
-    idsGuardados.forEach(function(id) {
-      if (guardados[id] !== undefined) document.getElementById(id).value = guardados[id];
-    });
-    if (typeof guardados.ganancia === "boolean") ganancia.checked = guardados.ganancia;
-  } catch (e) {}
-
-  ["origen", "destino"].forEach(function(campo) {
-    document.getElementById(campo).addEventListener("input", function() {
-      mostrarSugerencias(campo);
-      actualizar();
-    });
-  });
-
-  idsGuardados.forEach(function(id) {
-    document.getElementById(id).addEventListener("input", actualizar);
-  });
-  document.getElementById("distancia").addEventListener("input", actualizar);
-  ganancia.addEventListener("change", actualizar);
-
-  document.addEventListener("click", function(e) {
-    if (!e.target.closest(".autocomplete")) {
-      document.getElementById("sugerenciasOrigen").style.display = "none";
-      document.getElementById("sugerenciasDestino").style.display = "none";
-    }
-  });
-
+  cargarGuardados();
+  renderClientes();
   actualizar();
-  renderizarClientes();
 })();
 </script>
 </body>
